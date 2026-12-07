@@ -56,20 +56,20 @@ from TC_CHIMETestBase import CHIMETestBase
 
 import matter.clusters as Clusters
 from matter.testing.decorators import has_cluster, run_if_endpoint_matches
-from matter.testing.matter_testing import MatterBaseTest
+from matter.testing.matter_testing import MatterTestCommissionedDevice
 from matter.testing.runner import TestStep, default_matter_test_main
 
 log = logging.getLogger(__name__)
 
 
-class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
+class TC_CHIME_2_4(MatterTestCommissionedDevice, CHIMETestBase):
 
     def desc_TC_CHIME_2_4(self) -> str:
         return "[TC-CHIME-2.4] Verify functionality of the PlayChimeSound command"
 
     def steps_TC_CHIME_2_4(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep(2, "Write the value of False to the Enabled attribute."),
             TestStep(3, "Invoke the PlayChimeSound command. Verify a success response, and no chime is played."),
             TestStep(4, "Write the value of True to the Enabled attribute."),
@@ -107,10 +107,10 @@ class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
                                                      prompt_msg_placeholder="y",
                                                      default_value="y")
             if user_response is not None:
-                log.info(f"CHIME 2_4: response '{user_response}' received on confirmation of no chime sound")
+                log.info("TC-CHIME-2.4: response '%s' received on confirmation of no chime sound", user_response)
                 asserts.assert_equal(user_response.lower(), "y")
             else:
-                log.info("CHIME 2_4: No response received for no chime sound played user prompt")
+                log.info("TC-CHIME-2.4: No response received for no chime sound played user prompt")
 
         self.step(4)
         await self.write_chime_attribute_expect_success(endpoint, attributes.Enabled, True)
@@ -122,10 +122,10 @@ class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
                                                      prompt_msg_placeholder="y",
                                                      default_value="y")
             if user_response is not None:
-                log.info(f"CHIME 2_4: response '{user_response}' received on confirmation of chime sound")
+                log.info("TC-CHIME-2.4: response '%s' received on confirmation of chime sound", user_response)
                 asserts.assert_equal(user_response.lower(), "y")
             else:
-                log.info("CHIME 2_4: No response received for chime sound played user prompt")
+                log.info("TC-CHIME-2.4: No response received for chime sound played user prompt")
 
         self.step(6)
         # Use the current selected chime when in CI
@@ -149,11 +149,11 @@ class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
                 if not found_id:
                     asserts.assert_fail(f"Unknown ChimeID selected: {chosenChimeID}")
                 else:
-                    log.info(f"CHIME 2_4: selected chime id for longest chime: {chosenChimeID}")
+                    log.info("TC-CHIME-2.4: selected chime id for longest chime: %s", chosenChimeID)
 
                 longestChimeDurationChime = chosenChimeID
             else:
-                log.info("CHIME 2_4: No response received for longest ChimeID user prompt")
+                log.info("TC-CHIME-2.4: No response received for longest ChimeID user prompt")
 
         await self.write_chime_attribute_expect_success(endpoint, attributes.SelectedChime, longestChimeDurationChime)
 
@@ -170,10 +170,10 @@ class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
                                                      prompt_msg_placeholder="y",
                                                      default_value="y")
             if user_response is not None:
-                log.info(f"CHIME 2_4: response '{user_response}' received on confirmation of no more than two chime sounds")
+                log.info("TC-CHIME-2.4: response '%s' received on confirmation of no more than two chime sounds", user_response)
                 asserts.assert_equal(user_response.lower(), "y")
             else:
-                log.info("CHIME 2_4: No response received for no more than two chime sounds played user prompt")
+                log.info("TC-CHIME-2.4: No response received for no more than two chime sounds played user prompt")
 
         self.step(8)
         myChimeSounds = await self.read_chime_attribute_expect_success(endpoint, attributes.InstalledChimeSounds)
@@ -205,10 +205,10 @@ class TC_CHIME_2_4(MatterBaseTest, CHIMETestBase):
                                                          prompt_msg_placeholder="y",
                                                          default_value="y")
                 if user_response is not None:
-                    log.info(f"CHIME 2_4: response '{user_response}' received on confirmation of different chime sound")
+                    log.info("TC-CHIME-2.4: response '%s' received on confirmation of different chime sound", user_response)
                     asserts.assert_equal(user_response.lower(), "y")
                 else:
-                    log.info("CHIME 2_4: No response received for different chime sound played user prompt")
+                    log.info("TC-CHIME-2.4: No response received for different chime sound played user prompt")
 
         else:
             self.skip_step(9)

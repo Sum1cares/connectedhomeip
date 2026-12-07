@@ -47,22 +47,8 @@ Status ClosureDimensionDelegate::HandleStep(const StepDirectionEnum & direction,
     return ClosureManager::GetInstance().OnStepCommand(direction, numberOfSteps, speed, GetEndpoint());
 }
 
-CHIP_ERROR ClosureDimensionEndpoint::Init()
+CHIP_ERROR ClosureDimensionEndpoint::Init(ClusterConformance & conformance, ClusterInitParameters & clusterInitParameters)
 {
-    ClusterConformance conformance;
-    conformance.FeatureMap()
-        .Set(Feature::kPositioning)
-        .Set(Feature::kMotionLatching)
-        .Set(Feature::kUnit)
-        .Set(Feature::kLimitation)
-        .Set(Feature::kSpeed)
-        .Set(Feature::kRotation);
-
-    ClusterInitParameters clusterInitParameters;
-    clusterInitParameters.translationDirection = TranslationDirectionEnum::kDownward;
-    clusterInitParameters.rotationAxis         = RotationAxisEnum::kCenteredVertical;
-    clusterInitParameters.modulationType       = ModulationTypeEnum::kVentilation;
-
     ReturnErrorOnFailure(mInterface.Init(conformance, clusterInitParameters));
     ReturnErrorOnFailure(mInterface.Init());
     return CHIP_NO_ERROR;

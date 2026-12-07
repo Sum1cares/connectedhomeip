@@ -17,14 +17,19 @@
 
 #include <app/TestEventTriggerDelegate.h>
 #include <app/clusters/administrator-commissioning-server/AdministratorCommissioningCluster.h>
+#include <app/data-model-provider/AttributeChangeListener.h>
 #include <app/reporting/ReportSchedulerImpl.h>
 #include <app/server/CommissioningWindowManager.h>
 #include <app/server/Server.h>
+#include <app/tests/CommissioningWindowManagerTestAccess.h>
 #include <clusters/AdministratorCommissioning/Enums.h>
 #include <clusters/AdministratorCommissioning/Metadata.h>
 #include <crypto/RandUtils.h>
 #include <data-model-providers/codegen/CodegenDataModelProvider.h>
 #include <lib/dnssd/Advertiser.h>
+#include <lib/shell/Commands.h>
+#include <lib/shell/Engine.h>
+#include <lib/shell/streamer.h>
 #include <lib/support/Span.h>
 #include <messaging/tests/echo/common.h>
 #include <platform/CHIPDeviceLayer.h>
@@ -53,6 +58,8 @@ using namespace System::Clock::Literals;
 using chip::CommissioningWindowAdvertisement;
 using chip::CommissioningWindowManager;
 using chip::Server;
+using chip::Shell::Engine;
+using chip::Shell::RegisterDeviceCommands;
 
 namespace {
 
@@ -86,13 +93,10 @@ void ResetDirtyFlags()
     sWindowStatusDirty     = false;
 }
 
-class TestCommissioningWindowManagerDataModelProvider : public chip::app::CodegenDataModelProvider
+class GlobalAttributeChangeListener : public DataModel::AttributeChangeListener
 {
 public:
-    TestCommissioningWindowManagerDataModelProvider()  = default;
-    ~TestCommissioningWindowManagerDataModelProvider() = default;
-
-    void Temporary_ReportAttributeChanged(const chip::app::AttributePathParams & path) override
+    void OnAttributeChanged(const ConcreteAttributePath & path, DataModel::AttributeChangeType type) override
     {
         using namespace chip::app::Clusters;
         using namespace chip::app::Clusters::AdministratorCommissioning::Attributes;
@@ -117,21 +121,6 @@ public:
         }
     }
 };
-
-chip::app::DataModel::Provider * TestDataModelProviderInstance(chip::PersistentStorageDelegate * delegate)
-{
-    static TestCommissioningWindowManagerDataModelProvider gTestModel;
-
-    if (delegate != nullptr)
-    {
-        gTestModel.SetPersistentStorageDelegate(delegate);
-    }
-
-    return &gTestModel;
-}
-
-} // namespace
-namespace {
 
 void TearDownTask(intptr_t context)
 {
@@ -194,16 +183,25 @@ public:
         static chip::SimpleTestEventTriggerDelegate sSimpleTestEventTriggerDelegate;
         initParams.testEventTriggerDelegate = &sSimpleTestEventTriggerDelegate;
         (void) initParams.InitializeStaticResourcesBeforeServerInit();
-        initParams.dataModelProvider = TestDataModelProviderInstance(initParams.persistentStorageDelegate);
+
+        mModel.SetPersistentStorageDelegate(initParams.persistentStorageDelegate);
+        mModel.RegisterAttributeChangeListener(mListener);
+
+        initParams.dataModelProvider = &mModel;
         // Use whatever server port the kernel decides to give us.
         initParams.operationalServicePort = 0;
 
         ASSERT_EQ(chip::Server::GetInstance().Init(initParams), CHIP_NO_ERROR);
 
         Server::GetInstance().GetCommissioningWindowManager().CloseCommissioningWindow();
+
+        ASSERT_EQ(chip::Shell::streamer_init(chip::Shell::streamer_get()), 0);
+        RegisterDeviceCommands();
     }
+
     static void TearDownTestSuite()
     {
+        mModel.UnregisterAttributeChangeListener(mListener);
 
         // TODO: The platform memory was intentionally left not deinitialized so that minimal mdns can destruct
         EXPECT_SUCCESS(chip::DeviceLayer::PlatformMgr().ScheduleWork(TearDownTask, 0));
@@ -242,7 +240,14 @@ public:
                                 TestSecurePairingDelegate & delegateCommissioner);
 
     void ServiceEvents();
+
+private:
+    static chip::app::CodegenDataModelProvider mModel;
+    static GlobalAttributeChangeListener mListener;
 };
+
+chip::app::CodegenDataModelProvider TestCommissioningWindowManager::mModel;
+GlobalAttributeChangeListener TestCommissioningWindowManager::mListener;
 
 void TestCommissioningWindowManager::ServiceEvents()
 {
@@ -517,6 +522,47 @@ TEST_F(TestCommissioningWindowManager, CheckCommissioningWindowManagerWindowTime
     commissionMgr.SetAppDelegate(nullptr);
 }
 
+// Regression: ResetState must cancel HandleSessionEstablishmentTimeout.
+// Otherwise the orphaned timer fires HandleFailedAttempt after window
+// cleanup — detected here via the delegate's error-callback counter.
+TEST_F(TestCommissioningWindowManager, WindowTimeoutCancelsPASEEstablishmentTimer)
+{
+    System::Clock::Internal::RAIIMockClock clock;
+
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    MockAppDelegate delegateApp;
+    commissionMgr.SetAppDelegate(&delegateApp);
+
+    constexpr auto kCommissioningWindowSeconds = chip::System::Clock::Seconds32(1);
+    constexpr uint16_t kCommissioningWindowMs  = 1000;
+    constexpr unsigned kSleepPadding           = 100;
+    constexpr uint32_t kPASETimerSeconds       = 60;
+
+    commissionMgr.OverrideMinCommissioningTimeout(kCommissioningWindowSeconds);
+    EXPECT_SUCCESS(
+        commissionMgr.OpenBasicCommissioningWindow(kCommissioningWindowSeconds, CommissioningWindowAdvertisement::kDnssdOnly));
+    EXPECT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+
+    // Arm the 60s PASE-establishment timer (PBKDFParamRequest received).
+    commissionMgr.OnSessionEstablishmentStarted();
+
+    // Window times out: HandleCommissioningWindowTimeout -> CloseCommissioningWindow -> Cleanup -> ResetState.
+    clock.AdvanceMonotonic(chip::System::Clock::Milliseconds64(kCommissioningWindowMs + kSleepPadding));
+    ServiceEvents();
+    EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+
+    const auto errorCallbacksBefore = delegateApp.mOnCommissioningSessionEstablishmentErrorCount;
+
+    // Advance past the 60s PASE timer. Bug present -> stale callback fires; fix in place -> no callback.
+    clock.AdvanceMonotonic(chip::System::Clock::Milliseconds64((kPASETimerSeconds + 1) * 1000));
+    ServiceEvents();
+
+    // If this fails: ResetState() did not cancel HandleSessionEstablishmentTimeout.
+    EXPECT_EQ(delegateApp.mOnCommissioningSessionEstablishmentErrorCount, errorCallbacksBefore);
+
+    commissionMgr.SetAppDelegate(nullptr);
+}
+
 TEST_F(TestCommissioningWindowManager, TestCheckCommissioningWindowManagerEnhancedWindow)
 {
     CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
@@ -566,6 +612,40 @@ TEST_F(TestCommissioningWindowManager, TestCheckCommissioningWindowManagerEnhanc
 
     ResetDirtyFlags();
 }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiFiPAF)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    uint16_t originDiscriminator;
+    EXPECT_EQ(chip::DeviceLayer::GetCommissionableDataProvider()->GetSetupDiscriminator(originDiscriminator), CHIP_NO_ERROR);
+    uint16_t newDiscriminator = static_cast<uint16_t>(originDiscriminator + 1);
+    Spake2pVerifier verifier;
+    constexpr uint32_t kIterations               = kSpake2p_Min_PBKDF_Iterations;
+    uint8_t salt[kSpake2p_Min_PBKDF_Salt_Length] = {};
+    chip::ByteSpan saltData(salt);
+
+    // A basic window opened on all transports before the device was commissioned leaves
+    // Wi-Fi PAF selected after it closes.
+    ASSERT_EQ(commissionMgr.OpenBasicCommissioningWindow(), CHIP_NO_ERROR);
+    commissionMgr.CloseCommissioningWindow();
+    ASSERT_TRUE(access.IsWiFiPAF());
+
+    constexpr auto fabricIndex = static_cast<chip::FabricIndex>(1);
+    constexpr auto vendorId    = static_cast<chip::VendorId>(0xFFF3);
+    EXPECT_EQ(commissionMgr.OpenEnhancedCommissioningWindow(commissionMgr.MaxCommissioningTimeout(), newDiscriminator, verifier,
+                                                            kIterations, saltData, fabricIndex, vendorId),
+              CHIP_NO_ERROR);
+    EXPECT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+    EXPECT_FALSE(access.IsWiFiPAF());
+
+    commissionMgr.CloseCommissioningWindow();
+    EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+
+    ResetDirtyFlags();
+}
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 TEST_F(TestCommissioningWindowManager, RevokeCommissioningClearsPASESession)
 {
@@ -705,6 +785,111 @@ TEST_F(TestCommissioningWindowManager, RevokeCommissioningAfterCommissioningTime
     // Asserting that PASESession is still present on the Commissioner side
     commissionerSession = pairingCommissioner.CopySecureSession();
     EXPECT_TRUE(commissionerSession.HasValue());
+}
+
+CHIP_ERROR RunDeviceShellSubcommand(const char * subcommand)
+{
+    char deviceArg[] = "device";
+    char subcommandArg[64];
+    Platform::CopyString(subcommandArg, subcommand);
+
+    char * argv[] = { deviceArg, subcommandArg };
+    return Engine::Root().ExecCommand(2, argv);
+}
+
+TEST_F(TestCommissioningWindowManager, TestShellOpenCommissioningWindow)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    ASSERT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+
+    EXPECT_EQ(RunDeviceShellSubcommand("opencommissioningwindow"), CHIP_NO_ERROR);
+    EXPECT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+    commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestShellOpenCommissioningWindowAlreadyOpen)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    ASSERT_EQ(commissionMgr.OpenBasicCommissioningWindow(), CHIP_NO_ERROR);
+    ASSERT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+
+    EXPECT_EQ(RunDeviceShellSubcommand("opencommissioningwindow"), CHIP_NO_ERROR);
+    EXPECT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+    commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestShellOpenCommissioningWindowFailsWhenFailSafeArmed)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    auto & failSafeContext                     = Server::GetInstance().GetFailSafeContext();
+
+    ASSERT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+    ASSERT_EQ(failSafeContext.ArmFailSafe(kUndefinedFabricIndex, System::Clock::Seconds16(60)), CHIP_NO_ERROR);
+
+    EXPECT_NE(RunDeviceShellSubcommand("opencommissioningwindow"), CHIP_NO_ERROR);
+    EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+
+    failSafeContext.DisarmFailSafe();
+    commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestShellCloseCommissioningWindow)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    ASSERT_EQ(commissionMgr.OpenBasicCommissioningWindow(), CHIP_NO_ERROR);
+    ASSERT_TRUE(commissionMgr.IsCommissioningWindowOpen());
+
+    EXPECT_EQ(RunDeviceShellSubcommand("closecommissioningwindow"), CHIP_NO_ERROR);
+    EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+    commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestShellCloseCommissioningWindowNotOpen)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    ASSERT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+
+    EXPECT_EQ(RunDeviceShellSubcommand("closecommissioningwindow"), CHIP_NO_ERROR);
+    EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
+    commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestStandaloneCommissioningWindowManager)
+{
+    CommissioningWindowManager standaloneMgr;
+    FabricTable fabricTable;
+    FailSafeContext failSafeContext;
+#if CONFIG_NETWORK_LAYER_BLE
+    Ble::BleLayer bleLayer;
+#endif
+
+    // Before Init(), opening a commissioning window must fail with CHIP_ERROR_INCORRECT_STATE.
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+
+    standaloneMgr.Init({
+        .fabricTable = fabricTable, .sessionManager = GetSecureSessionManager(), .exchangeManager = GetExchangeManager(),
+        .failSafeContext = failSafeContext,
+#if CONFIG_NETWORK_LAYER_BLE
+        .bleLayer = bleLayer,
+#endif
+    });
+
+    // Arming the injected FailSafeContext (while Server's FailSafeContext remains disarmed)
+    // must prevent the standalone manager from opening a commissioning window.
+    ASSERT_FALSE(Server::GetInstance().GetFailSafeContext().IsFailSafeArmed());
+    ASSERT_EQ(failSafeContext.ArmFailSafe(kUndefinedFabricIndex, System::Clock::Seconds16(60)), CHIP_NO_ERROR);
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+
+    // Disarming the injected FailSafeContext allows opening and closing the window cleanly.
+    failSafeContext.DisarmFailSafe();
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_NO_ERROR);
+    EXPECT_TRUE(standaloneMgr.IsCommissioningWindowOpen());
+
+    standaloneMgr.CloseCommissioningWindow();
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+    standaloneMgr.Shutdown();
 }
 
 } // namespace

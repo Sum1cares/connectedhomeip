@@ -1,4 +1,4 @@
-# Copyright (c) 2021 Project CHIP Authors
+# Copyright (c) 2021-2026 Project CHIP Authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -108,6 +108,16 @@ if (chip_mdns == "platform") {
   }
 }
 
+source_set("exponential-backoff") {
+  sources = [
+    "ExponentialBackOff.cpp",
+    "ExponentialBackOff.h",
+  ]
+
+  public_deps = [ "${chip_root}/src/system" ]
+  deps = [ "${chip_root}/src/lib/support" ]
+}
+
 static_library("Linux") {
   sources = [
     "../DeviceSafeQueue.cpp",
@@ -212,6 +222,8 @@ static_library("Linux") {
       "OTAImageProcessorImpl.cpp",
       "OTAImageProcessorImpl.h",
     ]
+
+    deps += [ "${chip_root}/src/app/clusters/ota-requestor:interface" ]
   }
 
   if (chip_system_config_use_openthread_inet_endpoints) {
@@ -223,10 +235,14 @@ static_library("Linux") {
       "ThreadStackManagerImpl_OpenThread.h",
     ]
 
-    deps += [
-      "${chip_root}/src/app:app_config",
-      "${chip_root}/third_party/openthread/platforms/simulation",
-    ]
+    deps += [ "${chip_root}/src/app:app_config" ]
+
+    if (chip_enable_otns) {
+      public_deps += [ "${chip_root}/third_party/openthread/platforms/otns" ]
+    } else {
+      public_deps +=
+          [ "${chip_root}/third_party/openthread/platforms/simulation" ]
+    }
 
     if (chip_mdns == "platform") {
       sources += [
@@ -245,7 +261,10 @@ static_library("Linux") {
         "DnssdImpl.h",
       ]
 
-      deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
+      deps += [
+        ":exponential-backoff",
+        "${chip_root}/src/lib/dnssd:platform_header",
+      ]
 
       public_configs += [ ":avahi_client_config" ]
     }
@@ -310,6 +329,11 @@ static_library("Linux") {
                            chip_linux_wifi_paf_manager == "wpa_supplicant"
 
     if (needs_wpa_supplicant) {
+      sources += [
+        "WpaSupplicantClient.cpp",
+        "WpaSupplicantClient.h",
+      ]
+
       public_deps += [ "dbus/wpa" ]
     }
   }
