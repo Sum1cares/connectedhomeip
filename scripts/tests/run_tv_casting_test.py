@@ -17,6 +17,7 @@
 import glob
 import logging
 import os
+import re
 import sys
 import tempfile
 import time
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 
 import click
 from linux.log_line_processing import ProcessOutputCapture
-from linux.tv_casting_test_sequence_utils import App, Sequence, Step
+from linux.tv_casting_test_sequence_utils import CAPTURED_PASSCODE, App, Sequence, Step
 from linux.tv_casting_test_sequences import START_APP, STOP_APP
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,8 @@ a deterministic order. If these lines are not found, it indicates an issue with 
 class RunningProcesses:
     tv_casting: ProcessOutputCapture = None
     tv_app: ProcessOutputCapture = None
+    # Decimal commissioner-generated passcode captured from the tv-app output.
+    captured_passcode: str | None = None
 
 
 # Configure logging format.
@@ -100,6 +103,33 @@ def stop_app(test_sequence_name: str, app_name: str, app: ProcessOutputCapture):
     log.info("%s: '%s' stopped.", test_sequence_name, app_name)
 
 
+def resolve_captured_passcode(processes: RunningProcesses, test_sequence_name: str, test_sequence_step: Step, text: str) -> str:
+    """Replace `CAPTURED_PASSCODE` in `text` with the passcode captured by an earlier step."""
+
+    if CAPTURED_PASSCODE not in text:
+        return text
+    if processes.captured_passcode is None:
+        raise TestStepException(
+            f"{test_sequence_name} - The step needs a captured passcode, but no earlier step captured one.",
+            test_sequence_name,
+            test_sequence_step,
+        )
+    return text.replace(CAPTURED_PASSCODE, processes.captured_passcode)
+
+
+def capture_passcode(processes: RunningProcesses, test_sequence_name: str, test_sequence_step: Step, msg_block: list[str]):
+    """Store the `Casting passcode: [0xXXXX_XXXX]` value from the matched output as a decimal string."""
+
+    match = re.search(r"Casting passcode: \[0x([0-9A-Fa-f]{4})_([0-9A-Fa-f]{4})\]", "\n".join(msg_block))
+    if not match:
+        raise TestStepException(
+            f"{test_sequence_name} - Did not find a casting passcode in the matched output: {msg_block}",
+            test_sequence_name,
+            test_sequence_step,
+        )
+    processes.captured_passcode = str(int(match.group(1) + match.group(2), 16))
+
+
 def parse_output_msg_in_subprocess(
     processes: RunningProcesses, test_sequence_name: str, test_sequence_step: Step
 ):
@@ -118,28 +148,33 @@ def parse_output_msg_in_subprocess(
         else processes.tv_app
     )
 
+    output_msg = [
+        resolve_captured_passcode(processes, test_sequence_name, test_sequence_step, msg)
+        for msg in test_sequence_step.output_msg
+    ]
+
     start_wait_time = time.time()
     msg_block = []
 
     current_index = 0
-    while current_index < len(test_sequence_step.output_msg):
+    while current_index < len(output_msg):
         # Check if we exceeded the maximum wait time to parse for the output string(s).
         max_wait_time = start_wait_time + test_sequence_step.timeout_sec - time.time()
         if max_wait_time < 0:
             raise TestStepException(
-                f"{test_sequence_name} - Did not find the expected output string(s) in the {test_sequence_step.app.value} subprocess within the timeout: {test_sequence_step.output_msg}",
+                f"{test_sequence_name} - Did not find the expected output string(s) in the {test_sequence_step.app.value} subprocess within the timeout: {output_msg}",
                 test_sequence_name,
                 test_sequence_step,
             )
         output_line = app_subprocess.next_output_line(max_wait_time)
 
         if output_line:
-            if test_sequence_step.output_msg[current_index] in output_line:
+            if output_msg[current_index] in output_line:
                 msg_block.append(output_line.rstrip("\n"))
                 current_index += 1
             elif msg_block:
                 msg_block.append(output_line.rstrip("\n"))
-                if test_sequence_step.output_msg[0] in output_line:
+                if output_msg[0] in output_line:
                     msg_block.clear()
                     msg_block.append(output_line.rstrip("\n"))
                     current_index = 1
@@ -151,12 +186,15 @@ def parse_output_msg_in_subprocess(
                         test_sequence_step,
                     )
 
-            if current_index == len(test_sequence_step.output_msg):
+            if current_index == len(output_msg):
                 log.info("%s - Found the expected output string(s) in the '%s' subprocess:",
                          test_sequence_name, test_sequence_step.app.value
                          )
                 for line in msg_block:
                     log.info("%s - '%s'", test_sequence_name, line)
+
+                if test_sequence_step.capture_passcode:
+                    capture_passcode(processes, test_sequence_name, test_sequence_step, msg_block)
 
                 # successful completion
                 return
@@ -185,7 +223,7 @@ def send_input_cmd_to_subprocess(
     )
     app_name = test_sequence_step.app.value
 
-    input_cmd = test_sequence_step.input_cmd
+    input_cmd = resolve_captured_passcode(processes, test_sequence_name, test_sequence_step, test_sequence_step.input_cmd)
     app_subprocess.send_to_program(input_cmd)
 
     input_cmd = input_cmd.rstrip("\n")

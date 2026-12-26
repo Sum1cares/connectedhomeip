@@ -25,6 +25,11 @@ Additionally, it provides helper functions to retrieve specific test sequences o
 """
 
 
+# Placeholder for the commissioner-generated passcode in the `input_cmd` or `output_msg` of a `Step`. It is replaced with the
+# decimal passcode captured by an earlier `Step` that sets `capture_passcode`.
+CAPTURED_PASSCODE = '<captured-passcode>'
+
+
 class App(Enum):
     """An enumeration of the supported applications."""
 
@@ -44,6 +49,9 @@ class Step:
     characters (e.g., closing brackets, braces, or commas), include the line before it with actual content. For example:
         `Step(subprocess_='tv-casting-app', output_msg=['InvokeResponseMessage =', 'exampleData', 'InteractionModelRevision =', '},'])`
 
+    Set `capture_passcode` on an `output_msg` step to remember the `Casting passcode: [0xXXXX_XXXX]` value found in its output. Later
+    steps can refer to it with `CAPTURED_PASSCODE`.
+
     For input commands, define the command string with placeholders for variables that need to be updated. For example:
         `Step(subprocess_='tv-casting-app', input_cmd='cast request 0\n')`
     """
@@ -57,6 +65,7 @@ class Step:
         timeout_sec: int | None = DEFAULT_TIMEOUT_SEC,
         output_msg: list[str] | None = None,
         input_cmd: str | None = None,
+        capture_passcode: bool = False,
     ):
         # Validate that either `output_msg` or `input_cmd` is provided, but not both.
         if output_msg is not None and input_cmd is not None:
@@ -64,6 +73,9 @@ class Step:
                 'Step cannot contain both `output_msg` and `input_cmd`. Either `output_msg` or `input_cmd` should be provided.')
         if output_msg is None and input_cmd is None:
             raise ValueError('Step must contain either `output_msg` or `input_cmd`. Both are `None`.')
+
+        if capture_passcode and output_msg is None:
+            raise ValueError('Step can only set `capture_passcode` together with `output_msg`.')
 
         # Define either `App.TV_APP` or `App.TV_CASTING_APP` on which we need to parse for `output_msg` or send `input_cmd`.
         self.app = app
@@ -76,6 +88,9 @@ class Step:
 
         # Define the `input_cmd` that we need to send to either the `App.TV_APP` or `App.TV_CASTING_APP`.
         self.input_cmd = input_cmd
+
+        # Define whether to capture the commissioner-generated passcode from the matched `output_msg` lines.
+        self.capture_passcode = capture_passcode
 
 
 class Sequence:
