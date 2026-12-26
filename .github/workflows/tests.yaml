@@ -43,9 +43,16 @@ env:
     CHIP_LOG_TIMESTAMPS: false
     OPENSSL_3_5_TEST_REGEX: 'TC_(OPCREDS_3_9|DA_1_10|DA_1_12|NETIM_1_[1-4])\.py$'
 
+permissions:
+    contents: read
+
 jobs:
     test_suites_linux:
         name: Test Suites - Linux
+        permissions:
+            contents: read
+            # delete-cache removes the previous ccache entry.
+            actions: write
 
         strategy:
             matrix:
@@ -573,6 +580,10 @@ jobs:
                 extra-details-file: "test-summaries/compact-failures.txt"
     test_suites_darwin:
         name: Test Suites - Darwin
+        permissions:
+            contents: read
+            # delete-cache removes the previous ccache entry.
+            actions: write
 
         strategy:
             matrix:
@@ -787,6 +798,10 @@ jobs:
     # Other tests requiring that library, such as TC_NETIM, can use this job.
     openssl_3_5_tests:
         name: OpenSSL 3.5 Tests - Linux
+        permissions:
+            contents: read
+            # delete-cache removes the previous ccache entry.
+            actions: write
         if: github.actor != 'restyled-io[bot]'
         runs-on: namespace-profile-16x32
         timeout-minutes: 60
@@ -893,6 +908,10 @@ jobs:
 
     repl_tests_linux_build:
         name: REPL Tests - Linux (BUILD)
+        permissions:
+            contents: read
+            # delete-cache removes the previous ccache entry.
+            actions: write
 
         if: github.actor != 'restyled-io[bot]'
 
