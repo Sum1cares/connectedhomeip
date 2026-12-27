@@ -43,7 +43,7 @@ The repository CI/CD pipelines perform these checks automatically on every pull 
 - **Checks Performed**:
   - IndentationError patterns
   - SyntaxError patterns
-  - Import statement validity
+  - Parsing of import statements
 
 ### 3. Source Code Health
 The codebase appears well-maintained with:
