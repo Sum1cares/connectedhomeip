@@ -15,7 +15,7 @@ compiled, and when it is empty (default), the full zap-generated decoders
 are compiled.
 
 After the consolidation, `matter_enable_tlv_decoder_cpp` has been removed
-and the TLV decoder block is unconditional.
+and `matter_enable_tlv_decoder_api` controls the TLV decoder block.
 """
 
 import os
@@ -116,9 +116,9 @@ def test_tlv_decoder_unconditional_elements(dummy):
     **Validates: Requirements 4.1, 4.2**
 
     Verify that the android_chip_im_jni source set contains the
-    unconditional elements: the USE_JAVA_TLV_ENCODE_DECODE define and the
-    CHIPTLVValueDecoder-JNI.cpp source. These are no longer gated behind
-    `matter_enable_tlv_decoder_cpp` (which has been removed).
+    USE_JAVA_TLV_ENCODE_DECODE define and the CHIPTLVValueDecoder-JNI.cpp
+    source. `matter_enable_tlv_decoder_api`, which is true on Android,
+    controls both.
     """
     content = _read_file(BUILD_GN)
 
@@ -144,8 +144,8 @@ def test_matter_enable_tlv_decoder_cpp_removed(dummy):
     **Validates: Requirements 2.6, 14.2**
 
     Verify that `matter_enable_tlv_decoder_cpp` is no longer referenced
-    as a conditional in BUILD.gn. The flag has been removed and the TLV
-    decoder block is now unconditional.
+    as a conditional in BUILD.gn. The flag has been removed;
+    `matter_enable_tlv_decoder_api` controls the TLV decoder block.
     """
     content = _read_file(BUILD_GN)
 
