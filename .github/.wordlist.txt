@@ -222,6 +222,7 @@ cfg
 CFLAGS
 cgit
 cgroup
+Changelog
 changeset
 Channel
 characterised
@@ -303,6 +304,7 @@ commissionee
 CommissioningFlow
 commondatastorage
 Compat
+compilable
 CONF
 CONFIG
 ConfigDescription
@@ -414,6 +416,7 @@ deliverables
 demangle
 dep
 Depacketization
+Dependabot
 deployable
 depottools
 deps
@@ -1651,6 +1654,7 @@ uint
 ULA
 Ultrafast
 UNBLUR
+Unclosed
 uncommissioned
 Unencrypted
 unfixable
