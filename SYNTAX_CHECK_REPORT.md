@@ -4,14 +4,14 @@
 No syntax errors were found in the codebase.
 
 ## Reference
-- Commit: 7cee904ce25de3cda41688c685b1c7e10f55ddd4
+- Commit: `7cee904ce25de3cda41688c685b1c7e10f55ddd4`
 - Date: November 2, 2025
 - Description: Initial repository fork setup (22,115 files, Matter Specification 1.2.0)
 
 ## Investigation Performed
 
 ### 1. Commit Analysis
-The referenced commit (7cee904ce25de3cda41688c685b1c7e10f55ddd4) represents the initial setup of the Matter SDK repository fork, containing the full Matter 1.2.0 codebase. See [CHANGELOG.md](CHANGELOG.md) for a detailed description of the initial repository contents.
+The referenced commit (`7cee904ce25de3cda41688c685b1c7e10f55ddd4`) represents the initial setup of the Matter SDK repository fork, containing the full Matter 1.2.0 codebase. See [CHANGELOG.md](CHANGELOG.md) for a detailed description of the initial repository contents.
 
 ### 2. Codebase Scan
 Comprehensive scan of the Matter SDK codebase for syntax errors.

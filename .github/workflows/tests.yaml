@@ -803,8 +803,9 @@ jobs:
             # delete-cache removes the previous ccache entry.
             actions: write
         if: github.actor != 'restyled-io[bot]'
-        runs-on: namespace-profile-16x32
-        timeout-minutes: 60
+        # Forks cannot use namespace.so runners; jobs that request one are cancelled after 24 hours.
+        runs-on: ${{ github.repository_owner == 'project-chip' && 'namespace-profile-16x32' || 'ubuntu-latest' }}
+        timeout-minutes: ${{ github.repository_owner == 'project-chip' && 60 || 180 }}
 
         env:
             CHIP_OPENSSL_ROOT: /opt/matter/openssl

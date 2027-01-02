@@ -503,7 +503,8 @@ jobs:
                 slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}
     build_darwin:
         name: Build on Darwin (clang, simulated)
-        runs-on: namespace-profile-macos-26
+        # Forks cannot use namespace.so runners; jobs that request one are cancelled after 24 hours.
+        runs-on: ${{ github.repository_owner == 'project-chip' && 'namespace-profile-macos-26' || 'macos-26' }}
         if: github.actor != 'restyled-io[bot]'  && inputs.run-codeql != true
 
         steps:
@@ -603,7 +604,9 @@ jobs:
         #
         # Extra RAM is to try to avoid "Killed by exit code 137" which seems to occur during test runs
         # on a 4x8 machine.
-        runs-on: namespace-profile-4x16
+        #
+        # Forks cannot use namespace.so runners; jobs that request one are cancelled after 24 hours.
+        runs-on: ${{ github.repository_owner == 'project-chip' && 'namespace-profile-4x16' || 'ubuntu-latest' }}
 
         container:
             image: ghcr.io/project-chip/chip-build:215
